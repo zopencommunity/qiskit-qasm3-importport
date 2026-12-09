@@ -1,0 +1,91 @@
+# bump: qiskit-qasm3-import-version /QISKIT_QASM3_IMPORT_VERSION="(.*)"/ https://github.com/Qiskit/qiskit-qasm3-import.git|*
+QISKIT_QASM3_IMPORT_VERSION="0.5.0"
+
+###
+### Build control file for the qiskit-qasm3-import port
+###
+### PURE PYTHON PORT: importer from OpenQASM 3 to Qiskit QuantumCircuits.
+### Completes the QASM interop story (export already ships in qiskit).
+###
+
+export ZOPEN_PROJECT_NAME="qiskit-qasm3-import"
+export ZOPEN_BUILD_LINE="STABLE"
+export ZOPEN_STABLE_URL="https://github.com/Qiskit/qiskit-qasm3-import.git"
+export ZOPEN_STABLE_TAG="v${QISKIT_QASM3_IMPORT_VERSION}"
+export ZOPEN_STABLE_DEPS="check_python coreutils"
+export ZOPEN_DEV_URL="https://github.com/Qiskit/qiskit-qasm3-import.git"
+export ZOPEN_DEV_DEPS="check_python coreutils"
+export ZOPEN_CATEGORIES="development library"
+export ZOPEN_RUNTIME_DEPS="check_python"
+
+export ZOPEN_COMP=skip
+export ZOPEN_BUILD_SYSTEM="Python"
+export ZOPEN_BOOTSTRAP="skip"
+export ZOPEN_CONFIGURE="skip"
+
+export ZOPEN_PYTHON_VERSIONS="${ZOPEN_PYTHON_VERSIONS:-3.12}"
+export ZOPEN_PYTHON_3_12="${ZOPEN_PYTHON_3_12:-/usr/lpp/IBM/cyp/v3r12/pyz/bin/python3.12}"
+
+QQI_WHEELS_DIR="${QQI_WHEELS_DIR:-/tmp/zopen_local_wheels}"
+
+zopen_get_version() {
+  echo "${QISKIT_QASM3_IMPORT_VERSION}"
+}
+
+zopen_python_test() {
+  pip install --disable-pip-version-check --no-warn-script-location \
+    --extra-index-url https://repo.zopen.community/pypi/wheels/simple/ \
+    --only-binary numpy --only-binary scipy \
+    numpy scipy dill stevedore typing-extensions antlr4-python3-runtime "openqasm3[parser]" || return 1
+  if [ -d "${QQI_WHEELS_DIR}" ]; then
+    pip install --disable-pip-version-check --no-warn-script-location --no-deps \
+      ${QQI_WHEELS_DIR}/qiskit-*.whl \
+      ${QQI_WHEELS_DIR}/rustworkx-*.whl \
+      ${QQI_WHEELS_DIR}/orjson-*.whl || return 1
+  fi
+  qqi_dir="/tmp/qiskit_qasm3_import_chk_$$"
+  rm -rf "${qqi_dir}"; mkdir -p "${qqi_dir}"
+  qqi_rc=0
+  (cd "${qqi_dir}" && python -c "
+import qiskit_qasm3_import
+from qiskit_qasm3_import import parse
+# roundtrip: build a circuit, export to QASM3, re-import, compare
+import qiskit
+from qiskit import QuantumCircuit, qasm3
+qc = QuantumCircuit(2, 2)
+qc.h(0)
+qc.cx(0, 1)
+qc.measure([0, 1], [0, 1])
+text = qasm3.dumps(qc)
+imported = parse(text)
+assert imported.num_qubits == 2 and imported.num_clbits == 2
+ops = dict(imported.count_ops())
+assert ops.get('h', 0) == 1 and ops.get('cx', 0) == 1, ops
+print('SMOKE_TOTAL=1 ok: qasm3 export -> qiskit_qasm3_import parse on z/OS (%d ops)' % len(imported.data))
+") || qqi_rc=$?
+  rm -rf "${qqi_dir}"
+  return ${qqi_rc}
+}
+
+zopen_check_results() {
+  dir="$1"
+  pfx="$2"
+  chk="$1/$2_check.log"
+  passed=$(grep -c "SMOKE_TOTAL=1 ok" "${chk}" 2>/dev/null); passed=${passed:-0}
+  runs=$(grep -c "SMOKE_TOTAL=" "${chk}" 2>/dev/null); runs=${runs:-0}
+  interpreters=$(grep -c "Running tests with Python" "${chk}" 2>/dev/null); interpreters=${interpreters:-0}
+  failures=$((runs - passed))
+  [ "${runs}" -lt "${interpreters}" ] && failures=$((failures + interpreters - runs))
+  echo "actualFailures:${failures}"
+  echo "totalTests:${runs}"
+  echo "expectedFailures:0"
+  echo "expectedTotalTests:1"
+}
+
+zopen_append_to_env() {
+  cat <<END
+if [ ! -z "\$ZOPEN_IN_ZOPEN_BUILD" ]; then
+  export ZOPEN_EXTRA_CFLAGS="\${ZOPEN_EXTRA_CFLAGS} -I\${PWD}/include"
+fi
+END
+}
